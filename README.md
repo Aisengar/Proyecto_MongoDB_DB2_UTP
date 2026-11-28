@@ -428,15 +428,6 @@ Los asientos de una función son una “foto” del auditorio al momento de crea
 
 ---
 
-## Notas y limitaciones conocidas
-
-- **Sin autenticación real**: el ingreso es solo por número de documento (sin contraseña) y el botón **Administración** es accesible para cualquiera. Es adecuado para un proyecto académico o de demostración, no para producción.
-- **Sin transacciones multi-documento de MongoDB**: la consistencia de la compra se logra con una reserva atómica más compensación manual. Si la aplicación se cae justo entre la reserva y el registro de la transacción, podrían quedar asientos ocupados sin compra asociada.
-- El pago es **simulado**: no se integra con ninguna pasarela y toda compra se registra como `pagada`.
-- Los precios son enteros, sin decimales.
-
----
-
 ## Licencia
 
 <<<<<<< HEAD
