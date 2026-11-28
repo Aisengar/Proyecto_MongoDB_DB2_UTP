@@ -1,11 +1,17 @@
 """GUI del cine (Tkinter)."""
+import hmac
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 from datetime import datetime
 
 from utils.enum.metodoPago import MetodoPago
+from connection.db.env_conect import ADMIN_PASSWORD
 
-TITULO = ("Helvetica", 16, "bold")
+FUENTE = ("Segoe UI", 10)
+TITULO = ("Segoe UI", 16, "bold")
+COLOR_FONDO = "#f4f5f7"
+COLOR_PRIMARIO = "#1f3a5f"
+COLOR_PRIMARIO_HOVER = "#2d5286"
 COLOR_LIBRE = "#e8f5e9"
 COLOR_SELECCION = "#4caf50"
 COLOR_OCUPADO = "#e57373"
@@ -20,12 +26,40 @@ def fmt_fecha(fecha: datetime) -> str:
     return fecha.strftime("%d/%m/%Y %H:%M")
 
 
+def aplicar_estilo(root):
+    """Tema único para toda la app (los widgets ttk lo heredan automáticamente)."""
+    st = ttk.Style(root)
+    st.theme_use("clam")
+    root.configure(bg=COLOR_FONDO)
+    st.configure(".", font=FUENTE, background=COLOR_FONDO)
+    st.configure("TLabelframe", background=COLOR_FONDO)
+    st.configure("TLabelframe.Label", background=COLOR_FONDO, foreground=COLOR_PRIMARIO,
+                 font=("Segoe UI", 10, "bold"))
+    st.configure("Titulo.TLabel", font=TITULO, foreground=COLOR_PRIMARIO)
+    st.configure("Card.TFrame", background="white", relief="solid", borderwidth=1)
+    st.configure("Card.TLabel", background="white")
+    st.configure("TButton", padding=(12, 6))
+    st.configure("Accent.TButton", background=COLOR_PRIMARIO, foreground="white",
+                 padding=(12, 8), font=("Segoe UI", 10, "bold"))
+    st.map("Accent.TButton",
+           background=[("disabled", "#9aa5b5"), ("active", COLOR_PRIMARIO_HOVER)],
+           foreground=[("disabled", "white")])
+    st.configure("Treeview", rowheight=28, font=FUENTE)
+    st.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"), padding=6)
+    st.map("Treeview", background=[("selected", COLOR_PRIMARIO)],
+           foreground=[("selected", "white")])
+
+
 class App(tk.Tk):
     def __init__(self, svc):
         super().__init__()
         self.title("Cine")
-        self.geometry("860x580")
         self.minsize(780, 520)
+        aplicar_estilo(self)
+        ancho, alto = 900, 600
+        x = (self.winfo_screenwidth() - ancho) // 2
+        y = (self.winfo_screenheight() - alto) // 2
+        self.geometry(f"{ancho}x{alto}+{x}+{y}")
         self.svc = svc
         self.usuario = None          # dict del usuario logueado (con _id en str)
         self._frame = None
@@ -45,23 +79,49 @@ class App(tk.Tk):
         self.usuario = None
         self.show(LoginFrame)
 
+    def es_admin(self) -> bool:
+        # Usuarios creados antes de existir el campo "rol" no lo tienen -> cliente
+        return bool(self.usuario) and self.usuario.get("rol", "cliente") == "admin"
+
+    def abrir_admin(self):
+        """Solo entra un usuario con rol admin que además conozca la contraseña."""
+        if not self.es_admin():
+            messagebox.showerror("Acceso denegado", "No tienes permisos de administrador.")
+            return
+        if not ADMIN_PASSWORD:
+            messagebox.showerror("Configuración", "Falta ADMIN_PASSWORD en el archivo .env")
+            return
+        clave = simpledialog.askstring("Administración", "Contraseña de administrador:",
+                                       show="*", parent=self)
+        if clave is None:
+            return
+        if not hmac.compare_digest(clave, ADMIN_PASSWORD):
+            messagebox.showerror("Acceso denegado", "Contraseña incorrecta.")
+            return
+        self.show(AdminFrame)
+
 
 # ---------------------------------------------------------------- LOGIN / REGISTRO
 class LoginFrame(ttk.Frame):
     def __init__(self, parent, app):
-        super().__init__(parent, padding=40)
+        super().__init__(parent)
         self.app = app
-        ttk.Label(self, text="Cine", font=("Helvetica", 28, "bold")).pack(pady=(60, 20))
-        ttk.Label(self, text="Documento").pack()
-        self.doc = ttk.Entry(self, width=30)
-        self.doc.pack(pady=6)
+        # Tarjeta centrada, sin botón de administración (el admin entra tras iniciar sesión)
+        card = ttk.Frame(self, style="Card.TFrame", padding=40)
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        ttk.Label(card, text="🎬 Cine", font=("Segoe UI", 28, "bold"),
+                  foreground=COLOR_PRIMARIO, style="Card.TLabel").pack(pady=(0, 4))
+        ttk.Label(card, text="Inicia sesión para comprar tus entradas",
+                  style="Card.TLabel", foreground="#666").pack(pady=(0, 20))
+        ttk.Label(card, text="Documento", style="Card.TLabel").pack(anchor="w")
+        self.doc = ttk.Entry(card, width=32)
+        self.doc.pack(pady=(4, 16), ipady=3)
         self.doc.focus()
         self.doc.bind("<Return>", lambda e: self.ingresar())
-        ttk.Button(self, text="Ingresar", command=self.ingresar).pack(pady=4)
-        ttk.Button(self, text="Registrarme", command=lambda: app.show(RegistroFrame)).pack()
-        ttk.Button(self, text="Ingresar", command=self.ingresar).pack(pady=4)
-        ttk.Button(self, text="Registrarme", command=lambda: app.show(RegistroFrame)).pack()
-        ttk.Button(self, text="Administración", command=lambda: app.show(AdminFrame)).pack(pady=(16, 0))
+        ttk.Button(card, text="Ingresar", style="Accent.TButton",
+                   command=self.ingresar).pack(fill="x")
+        ttk.Button(card, text="Registrarme",
+                   command=lambda: app.show(RegistroFrame)).pack(fill="x", pady=(8, 0))
 
     def ingresar(self):
         documento = self.doc.get().strip()
@@ -80,7 +140,7 @@ class RegistroFrame(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=40)
         self.app = app
-        ttk.Label(self, text="Registro", font=TITULO).pack(pady=(30, 15))
+        ttk.Label(self, text="Registro", style="Titulo.TLabel").pack(pady=(30, 15))
         self.campos = {}
         for clave, etiqueta in [("documento", "Documento"), ("nombre", "Nombre"),
                                 ("correo", "Correo electrónico"),
@@ -89,7 +149,7 @@ class RegistroFrame(ttk.Frame):
             entrada = ttk.Entry(self, width=40)
             entrada.pack(pady=4)
             self.campos[clave] = entrada
-        ttk.Button(self, text="Crear cuenta", command=self.guardar).pack(pady=(12, 4))
+        ttk.Button(self, text="Crear cuenta", style="Accent.TButton", command=self.guardar).pack(pady=(12, 4))
         ttk.Button(self, text="Volver", command=lambda: app.show(LoginFrame)).pack()
 
     def guardar(self):
@@ -124,12 +184,12 @@ class CarteleraFrame(ttk.Frame):
 
         top = ttk.Frame(self)
         top.pack(fill="x")
-        ttk.Label(top, text=f"Hola, {app.usuario['nombre']}", font=TITULO).pack(side="left")
+        ttk.Label(top, text=f"Hola, {app.usuario['nombre']}", style="Titulo.TLabel").pack(side="left")
         ttk.Button(top, text="Cerrar sesión", command=app.cerrar_sesion).pack(side="right")
-        ttk.Button(top, text="Mi historial",command=lambda: app.show(HistorialFrame)).pack(side="right", padx=8)
-        ttk.Button(top, text="Cerrar sesión", command=app.cerrar_sesion).pack(side="right")
-        ttk.Button(top, text="Mi historial", command=lambda: app.show(HistorialFrame)).pack(side="right", padx=8)
-        ttk.Button(top, text="Administrar", command=lambda: app.show(AdminFrame)).pack(side="right")
+        ttk.Button(top, text="Mi historial",
+                   command=lambda: app.show(HistorialFrame)).pack(side="right", padx=8)
+        if app.es_admin():   # los clientes ni siquiera ven este botón
+            ttk.Button(top, text="Administrar", command=app.abrir_admin).pack(side="right")
 
         cuerpo = ttk.Frame(self)
         cuerpo.pack(fill="both", expand=True, pady=12)
@@ -155,7 +215,7 @@ class CarteleraFrame(ttk.Frame):
             self.tabla.column(col, width=ancho, anchor="center")
         self.tabla.pack(fill="both", expand=True)
         self.tabla.bind("<Double-1>", lambda e: self.elegir())
-        ttk.Button(der, text="Elegir asientos", command=self.elegir).pack(anchor="e", pady=(8, 0))
+        ttk.Button(der, text="Elegir asientos", style="Accent.TButton", command=self.elegir).pack(anchor="e", pady=(8, 0))
 
         if not self.peliculas:
             self.lbl_desc.config(text="No hay películas en cartelera. Ejecuta seed.py para cargar datos de demo.")
@@ -200,7 +260,7 @@ class AsientosFrame(ttk.Frame):
             self.after(0, lambda: app.show(CarteleraFrame))
             return
 
-        ttk.Label(self, text=titulo, font=TITULO).pack()
+        ttk.Label(self, text=titulo, style="Titulo.TLabel").pack()
         ttk.Label(self, text=f"{fmt_fecha(self.funcion['horario'])}  |  "
                              f"${self.funcion['precio']:,} por asiento").pack()
         ttk.Label(self, text="—————  PANTALLA  —————").pack(pady=(10, 6))
@@ -228,7 +288,7 @@ class AsientosFrame(ttk.Frame):
                                    state="readonly", width=15)
         self.metodo.current(0)
         self.metodo.pack(side="left", padx=8)
-        self.btn_comprar = ttk.Button(fila, text="Comprar", command=self.comprar)
+        self.btn_comprar = ttk.Button(fila, text="Comprar", style="Accent.TButton", command=self.comprar)
         self.btn_comprar.pack(side="left", padx=8)
         ttk.Button(fila, text="Volver", command=lambda: app.show(CarteleraFrame)).pack(side="left")
 
@@ -332,7 +392,7 @@ class ReciboFrame(ttk.Frame):
 class HistorialFrame(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=15)
-        ttk.Label(self, text="Mis compras", font=TITULO).pack(anchor="w")
+        ttk.Label(self, text="Mis compras", style="Titulo.TLabel").pack(anchor="w")
         columnas = [("fecha", "Fecha", 140), ("asientos", "Asientos", 160), ("total", "Total", 90),
                     ("metodo", "Método", 110), ("estado", "Estado", 90)]
         tabla = ttk.Treeview(self, columns=[c[0] for c in columnas], show="headings")
@@ -353,10 +413,13 @@ class AdminFrame(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=15)
         self.app = app
+        if not app.es_admin():   # por si alguien llama a show(AdminFrame) directamente
+            self.after(0, app.cerrar_sesion)
+            return
 
         top = ttk.Frame(self)
         top.pack(fill="x", pady=(0, 10))
-        ttk.Label(top, text="Panel de Administración", font=TITULO).pack(side="left")
+        ttk.Label(top, text="Panel de Administración", style="Titulo.TLabel").pack(side="left")
         ttk.Button(top, text="Volver", command=self._volver).pack(side="right")
 
         notebook = ttk.Notebook(self)
@@ -378,10 +441,7 @@ class AdminFrame(ttk.Frame):
         notebook.bind("<<NotebookTabChanged>>", lambda e: self._cargar_combos_funcion())
 
     def _volver(self):
-        if self.app.usuario:
-            self.app.show(CarteleraFrame)
-        else:
-            self.app.show(LoginFrame)
+        self.app.show(CarteleraFrame)
 
     # ---------------- FORMULARIO PELÍCULA ----------------
     def _build_pelicula_form(self, parent):
