@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 🎬 Cine — Sistema de venta de entradas
 
 Aplicación de escritorio para gestionar una cartelera de cine y vender entradas con selección de asientos. Está hecha en **Python**, con interfaz gráfica en **Tkinter**, validación de datos con **Pydantic** y persistencia en **MongoDB Atlas**.
@@ -436,3 +437,6 @@ Los asientos de una función son una “foto” del auditorio al momento de crea
 ## Licencia
 
 UTP.
+=======
+# Proyecto_MongoDB_DB2_UTP
+# cd commit)
