@@ -20,13 +20,19 @@ class CineService:
 
     def _ensure_indexes(self):
         self.user.createUniqueIndex(["documento"])
+        self.user.createUniqueIndex(["correo_electronico"])
         self.movie.createUniqueIndex(["nombre"])
         self.auditorium.createUniqueIndex(["nombre"])
         self.function.createUniqueIndex(["auditorium_id", "horario"])
 
     #CREACIÓN
     def user_creation(self, user_data: dict) -> bool:
-        return self._creation(self.user, User, user_data, ["documento"], "Usuario")
+        correo = user_data.get("correo_electronico")
+        if self.user.findOne({"correo_electronico": correo}) is not None:
+            print("Error: el Correo electronico ya existe")
+            return False
+        datos = {**user_data, "correo_electronico": correo}
+        return self._creation(self.user, User, datos, ["documento"], "Usuario")
 
     def movie_creation(self, movie_data: dict) -> bool:
         return self._creation(self.movie, Movie, movie_data, ["nombre"], "Pelicula")
@@ -70,6 +76,80 @@ class CineService:
     def _generar_asientos(filas: int, columnas: int) -> list[str]:
         # 2 filas x 3 columnas -> ["A1","A2","A3","B1","B2","B3"]
         return [f"{chr(65 + f)}{c}" for f in range(filas) for c in range(1, columnas + 1)]
+
+    #EDICIÓN Y ELIMINACIÓN
+    def movie_update(self, pelicula_id: str, cambios: dict) -> tuple[bool, str]:
+        return self._update(self.movie, Movie, pelicula_id, cambios, ["nombre"], "La película")
+
+    def auditorium_update(self, auditorium_id: str, cambios: dict) -> tuple[bool, str]:
+        """Las funciones ya creadas conservan sus asientos (son una 'foto' de la sala)."""
+        return self._update(self.auditorium, Auditorium, auditorium_id, cambios, ["nombre"], "La sala")
+
+    def function_update(self, funcion_id: str, horario: datetime, precio: int) -> tuple[bool, str]:
+        """Solo cambia horario y precio. Con entradas vendidas, el horario queda fijo."""
+        funcion = self._find_by_id(self.function, funcion_id)
+        if funcion is None:
+            return False, "La función ya no existe."
+        condicion = {}
+        if horario != funcion["horario"]:
+            if funcion["asientos_ocupados"]:
+                return False, "No se puede cambiar el horario: la función ya tiene entradas vendidas."
+            # Va en el filtro por si alguien compra justo antes de guardar
+            condicion = {"asientos_ocupados": []}
+        return self._update(self.function, Funcion, funcion_id, {"horario": horario, "precio": precio},
+                            ["auditorium_id", "horario"], "La función", condicion)
+
+    def movie_delete(self, pelicula_id: str) -> tuple[bool, str]:
+        if self.function.findOne({"pelicula_id": pelicula_id}) is not None:
+            return False, ("La película tiene funciones asociadas. Elimínalas primero o "
+                           "desactiva la película para quitarla de la cartelera.")
+        return self._delete(self.movie, pelicula_id, "La película")
+
+    def auditorium_delete(self, auditorium_id: str) -> tuple[bool, str]:
+        if self.function.findOne({"auditorium_id": auditorium_id}) is not None:
+            return False, "La sala tiene funciones asociadas. Elimínalas primero."
+        return self._delete(self.auditorium, auditorium_id, "La sala")
+
+    def function_delete(self, funcion_id: str) -> tuple[bool, str]:
+        funcion = self._find_by_id(self.function, funcion_id)
+        if funcion is not None and funcion["asientos_ocupados"]:
+            return False, "No se puede eliminar: la función ya tiene entradas vendidas."
+        # El filtro repite la condición por si alguien compra justo antes de borrar
+        return self._delete(self.function, funcion_id, "La función", {"asientos_ocupados": []})
+
+    def _update(self, crud: MongoCrud, model_class, id_str: str, cambios: dict,
+                unique_fields: list[str], entity_name: str,
+                condicion: dict | None = None) -> tuple[bool, str]:
+        actual = self._find_by_id(crud, id_str)
+        if actual is None:
+            return False, f"{entity_name} ya no existe."
+        oid = actual.pop("_id")
+        try:
+            validado = model_class(**{**actual, **cambios})
+        except ValidationError as e:
+            print(f"Los datos no son válidos: {e}")
+            return False, "Los datos no son válidos."
+        filtro = {campo: getattr(validado, campo) for campo in unique_fields}
+        if crud.findOne({**filtro, "_id": {"$ne": oid}}) is not None:
+            if "horario" in unique_fields:
+                return False, "La sala ya tiene otra función en ese horario."
+            return False, "Ya existe otro registro con ese nombre."
+        nuevos = {campo: getattr(validado, campo) for campo in cambios}
+        # updateOne devuelve False si los datos son idénticos, pero eso no es un error
+        if all(actual.get(campo) == valor for campo, valor in nuevos.items()):
+            return True, "No había cambios por guardar."
+        if not crud.updateOne({"_id": oid, **(condicion or {})}, {"$set": nuevos}):
+            return False, "No se pudieron guardar los cambios. Actualiza la lista e intenta de nuevo."
+        return True, "Cambios guardados."
+
+    def _delete(self, crud: MongoCrud, id_str: str, entity_name: str,
+                condicion: dict | None = None) -> tuple[bool, str]:
+        actual = self._find_by_id(crud, id_str)
+        if actual is None:
+            return False, f"{entity_name} ya no existe."
+        if not crud.deleteOne({"_id": actual["_id"], **(condicion or {})}):
+            return False, "No se pudo eliminar. Actualiza la lista e intenta de nuevo."
+        return True, "Registro eliminado."
 
     #HELPERS
     def _find_by_id(self, crud: MongoCrud, id_str) -> dict | None:
@@ -137,22 +217,21 @@ class CineService:
              "$addToSet": {"asientos_disponibles": {"$each": asientos}}},
         )
 
-    def procesar_compra(self, usuario_id: str, funcion_id: str,
-                        asientos: list[str], metodo_pago: MetodoPago) -> dict | None:
-        # quita repetidos conservando el orden
+    def procesar_compra(self, usuario_id: str, funcion_id: str, asientos: list[str], metodo_pago: MetodoPago) -> dict | None:
         asientos = list(dict.fromkeys(asientos))
         if not asientos:
             print("Error: debes elegir al menos un asiento.")
             return None
 
-        # Existencia
         usuario = self._find_by_id(self.user, usuario_id)
         funcion = self._find_by_id(self.function, funcion_id)
         if usuario is None or funcion is None:
             print("Error: el usuario o la función no existen.")
             return None
+        if funcion["horario"] <= datetime.now():
+            print("Error: la funcion ya comenso")
+            return
 
-        # Total calculado por el servidor y validación previa
         total = funcion["precio"] * len(asientos)
         try:
             transaccion = Transaction(
@@ -168,12 +247,10 @@ class CineService:
             print(f"Los datos de la compra no son válidos: {e}")
             return None
 
-        # Reservar (si devuelve False, alguien se llevó un asiento o no existe)
         if not self._reservar_asientos(funcion["_id"], asientos):
             print("Error: uno o más asientos ya no están disponibles.")
             return None
 
-        # Insertar la transacción; si falla, compensar
         transaccion_id = self.transaction.insertOneReturnId(transaccion.model_dump())
         if transaccion_id is None:
             self._liberar_asientos(funcion["_id"], asientos)
@@ -204,3 +281,13 @@ class CineService:
 
     def listar_todas_peliculas(self) -> list[dict]:
         return [self._serializar(m) for m in self.movie.findMany({}, sort=[("nombre", 1)])]
+
+    def listar_funciones(self) -> list[dict]:
+        """Todas las funciones (también las pasadas) con el nombre de su película y su sala."""
+        peliculas = {p["_id"]: p["nombre"] for p in self.listar_todas_peliculas()}
+        salas = {a["_id"]: a["nombre"] for a in self.listar_auditorios()}
+        funciones = [self._serializar(f) for f in self.function.findMany({}, sort=[("horario", -1)])]
+        for f in funciones:
+            f["pelicula"] = peliculas.get(f["pelicula_id"], "(desconocida)")
+            f["sala"] = salas.get(f["auditorium_id"], "(desconocida)")
+        return funciones

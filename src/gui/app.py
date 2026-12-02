@@ -95,7 +95,7 @@ class App(tk.Tk):
                                        show="*", parent=self)
         if clave is None:
             return
-        if not hmac.compare_digest(clave, ADMIN_PASSWORD):
+        if not hmac.compare_digest(clave.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8")):
             messagebox.showerror("Acceso denegado", "Contraseña incorrecta.")
             return
         self.show(AdminFrame)
@@ -429,19 +429,85 @@ class AdminFrame(ttk.Frame):
         tab_auditorio = ttk.Frame(notebook, padding=20)
         tab_funcion = ttk.Frame(notebook, padding=20)
 
-        notebook.add(tab_pelicula, text="1. Crear Película")
-        notebook.add(tab_auditorio, text="2. Crear Auditorio")
-        notebook.add(tab_funcion, text="3. Crear Función")
+        notebook.add(tab_pelicula, text="1. Películas")
+        notebook.add(tab_auditorio, text="2. Auditorios")
+        notebook.add(tab_funcion, text="3. Funciones")
 
         self._build_pelicula_form(tab_pelicula)
         self._build_auditorio_form(tab_auditorio)
         self._build_funcion_form(tab_funcion)
 
-        # Recargar combos cada vez que el usuario cambie a la pestaña de Funciones
-        notebook.bind("<<NotebookTabChanged>>", lambda e: self._cargar_combos_funcion())
+        # Al cambiar de pestaña se descarta la edición de función y se recargan sus datos
+        notebook.bind("<<NotebookTabChanged>>", lambda e: self._reiniciar_funcion())
 
     def _volver(self):
         self.app.show(CarteleraFrame)
+
+    # ---------------- TABLAS Y ACCIONES COMUNES ----------------
+    def _crear_tabla(self, parent, fila, columnas, editar, eliminar):
+        """Tabla con botones Editar y Eliminar, debajo del formulario de la pestaña."""
+        zona = ttk.Frame(parent)
+        zona.grid(row=fila, column=0, columnspan=2, sticky="nsew")
+        parent.rowconfigure(fila, weight=1)
+        parent.columnconfigure(1, weight=1)
+
+        # Los botones se empaquetan primero para que no desaparezcan si falta altura
+        botones = ttk.Frame(zona)
+        botones.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(botones, text="Eliminar", command=eliminar).pack(side="right")
+        ttk.Button(botones, text="Editar", command=editar).pack(side="right", padx=8)
+
+        tabla = ttk.Treeview(zona, columns=[c[0] for c in columnas], show="headings",
+                             selectmode="browse", height=4)
+        barra = ttk.Scrollbar(zona, orient="vertical", command=tabla.yview)
+        tabla.configure(yscrollcommand=barra.set)
+        for col, texto, ancho in columnas:
+            tabla.heading(col, text=texto)
+            tabla.column(col, width=ancho, anchor="center")
+        barra.pack(side="right", fill="y")
+        tabla.pack(side="left", fill="both", expand=True)
+        tabla.bind("<Double-1>", lambda e: editar() if tabla.identify_row(e.y) else None)
+        return tabla
+
+    def _crear_botones_form(self, parent, fila, texto, guardar, cancelar):
+        zona = ttk.Frame(parent)
+        zona.grid(row=fila, column=1, sticky="w", pady=8)
+        btn_guardar = ttk.Button(zona, text=texto, style="Accent.TButton", command=guardar)
+        btn_guardar.pack(side="left")
+        btn_cancelar = ttk.Button(zona, text="Cancelar edición", command=cancelar, state="disabled")
+        btn_cancelar.pack(side="left", padx=8)
+        return btn_guardar, btn_cancelar
+
+    @staticmethod
+    def _seleccionado(tabla):
+        seleccion = tabla.selection()
+        if not seleccion:
+            messagebox.showwarning("Elige un registro", "Selecciona primero una fila de la tabla.")
+            return None
+        return seleccion[0]
+
+    def _eliminar(self, tabla, descripcion, borrar, reiniciar):
+        id_ = self._seleccionado(tabla)
+        if id_ is None:
+            return
+        if not messagebox.askyesno("Confirmar eliminación",
+                                   f"¿Eliminar {descripcion(id_)}? Esta acción no se puede deshacer."):
+            return
+        ok, mensaje = borrar(id_)
+        reiniciar()
+        if ok:
+            messagebox.showinfo("Éxito", mensaje)
+        else:
+            messagebox.showerror("No se pudo eliminar", mensaje)
+
+    @staticmethod
+    def _resultado_edicion(ok, mensaje, reiniciar):
+        """Si falla, el formulario conserva lo escrito para poder corregirlo."""
+        if ok:
+            reiniciar()
+            messagebox.showinfo("Éxito", mensaje)
+        else:
+            messagebox.showerror("No se pudo guardar", mensaje)
 
     # ---------------- FORMULARIO PELÍCULA ----------------
     def _build_pelicula_form(self, parent):
@@ -465,8 +531,50 @@ class AdminFrame(ttk.Frame):
         ttk.Checkbutton(parent, text="Película activa en cartelera",
                         variable=self.p_activa).grid(row=4, column=1, sticky="w", pady=6)
 
-        ttk.Button(parent, text="Guardar Película",
-                   command=self._guardar_pelicula).grid(row=5, column=1, sticky="w", pady=12)
+        self.p_guardar, self.p_cancelar = self._crear_botones_form(
+            parent, 5, "Guardar Película", self._guardar_pelicula, self._reiniciar_pelicula)
+        self.p_tabla = self._crear_tabla(
+            parent, 6, [("nombre", "Nombre", 260), ("genero", "Género", 160),
+                        ("duracion", "Duración", 100), ("activa", "Activa", 80)],
+            self._editar_pelicula, self._eliminar_pelicula)
+        self._reiniciar_pelicula()
+
+    def _reiniciar_pelicula(self):
+        """Deja el formulario en modo creación y recarga la tabla."""
+        self._p_editando = None
+        for entrada in (self.p_nombre, self.p_genero, self.p_duracion):
+            entrada.delete(0, "end")
+        self.p_desc.delete("1.0", "end")
+        self.p_activa.set(True)
+        self.p_guardar.config(text="Guardar Película")
+        self.p_cancelar.config(state="disabled")
+        self._peliculas = {p["_id"]: p for p in self.app.svc.listar_todas_peliculas()}
+        self.p_tabla.delete(*self.p_tabla.get_children())
+        for id_, p in self._peliculas.items():
+            self.p_tabla.insert("", "end", iid=id_, values=(
+                p["nombre"], p["genero"], f"{p['duracion']} min", "Sí" if p["activa"] else "No"))
+
+    def _editar_pelicula(self):
+        id_ = self._seleccionado(self.p_tabla)
+        if id_ is None:
+            return
+        self._reiniciar_pelicula()
+        p = self._peliculas.get(id_)
+        if p is None:
+            messagebox.showerror("Error", "La película ya no existe.")
+            return
+        self._p_editando = id_
+        self.p_nombre.insert(0, p["nombre"])
+        self.p_genero.insert(0, p["genero"])
+        self.p_duracion.insert(0, p["duracion"])
+        self.p_desc.insert("1.0", p["descripcion"])
+        self.p_activa.set(p["activa"])
+        self.p_guardar.config(text="Guardar cambios")
+        self.p_cancelar.config(state="normal")
+
+    def _eliminar_pelicula(self):
+        self._eliminar(self.p_tabla, lambda i: f"la película '{self._peliculas[i]['nombre']}'",
+                       self.app.svc.movie_delete, self._reiniciar_pelicula)
 
     def _guardar_pelicula(self):
         nombre = self.p_nombre.get().strip()
@@ -485,20 +593,20 @@ class AdminFrame(ttk.Frame):
             messagebox.showwarning("Dato inválido", "La duración debe ser un número entero positivo.")
             return
 
-        ok = self.app.svc.movie_creation({
+        datos = {
             "nombre": nombre,
             "genero": genero,
             "duracion": duracion,
             "descripcion": descripcion,
             "activa": self.p_activa.get(),
-        })
-        if ok:
+        }
+        if self._p_editando:
+            self._resultado_edicion(*self.app.svc.movie_update(self._p_editando, datos),
+                                    self._reiniciar_pelicula)
+            return
+        if self.app.svc.movie_creation(datos):
+            self._reiniciar_pelicula()
             messagebox.showinfo("Éxito", f"Película '{nombre}' creada correctamente.")
-            self.p_nombre.delete(0, "end")
-            self.p_genero.delete(0, "end")
-            self.p_duracion.delete(0, "end")
-            self.p_desc.delete("1.0", "end")
-            self.p_activa.set(True)
         else:
             messagebox.showerror("Error", "No se pudo crear la película (puede que ya exista ese nombre).")
 
@@ -521,8 +629,46 @@ class AdminFrame(ttk.Frame):
         ttk.Label(parent, text="Nota: 26 filas máx. corresponde a letras A-Z.",
                   foreground="#555").grid(row=3, column=1, sticky="w", pady=4)
 
-        ttk.Button(parent, text="Guardar Auditorio",
-                   command=self._guardar_auditorio).grid(row=4, column=1, sticky="w", pady=12)
+        self.a_guardar, self.a_cancelar = self._crear_botones_form(
+            parent, 4, "Guardar Auditorio", self._guardar_auditorio, self._reiniciar_auditorio)
+        self.a_tabla = self._crear_tabla(
+            parent, 5, [("nombre", "Nombre", 260), ("filas", "Filas", 100),
+                        ("columnas", "Columnas", 100), ("asientos", "Asientos", 100)],
+            self._editar_auditorio, self._eliminar_auditorio)
+        self._reiniciar_auditorio()
+
+    def _reiniciar_auditorio(self):
+        self._a_editando = None
+        self.a_nombre.delete(0, "end")
+        self.a_filas.set(5)
+        self.a_columnas.set(8)
+        self.a_guardar.config(text="Guardar Auditorio")
+        self.a_cancelar.config(state="disabled")
+        self._auditorios = {a["_id"]: a for a in self.app.svc.listar_auditorios()}
+        self.a_tabla.delete(*self.a_tabla.get_children())
+        for id_, a in self._auditorios.items():
+            self.a_tabla.insert("", "end", iid=id_, values=(
+                a["nombre"], a["fila"], a["columna"], a["fila"] * a["columna"]))
+
+    def _editar_auditorio(self):
+        id_ = self._seleccionado(self.a_tabla)
+        if id_ is None:
+            return
+        self._reiniciar_auditorio()
+        a = self._auditorios.get(id_)
+        if a is None:
+            messagebox.showerror("Error", "El auditorio ya no existe.")
+            return
+        self._a_editando = id_
+        self.a_nombre.insert(0, a["nombre"])
+        self.a_filas.set(a["fila"])
+        self.a_columnas.set(a["columna"])
+        self.a_guardar.config(text="Guardar cambios")
+        self.a_cancelar.config(state="normal")
+
+    def _eliminar_auditorio(self):
+        self._eliminar(self.a_tabla, lambda i: f"el auditorio '{self._auditorios[i]['nombre']}'",
+                       self.app.svc.auditorium_delete, self._reiniciar_auditorio)
 
     def _guardar_auditorio(self):
         nombre = self.a_nombre.get().strip()
@@ -538,14 +684,14 @@ class AdminFrame(ttk.Frame):
             messagebox.showwarning("Dato inválido", "Filas debe estar entre 1 y 26, y columnas >= 1.")
             return
 
-        ok = self.app.svc.auditorium_creation({
-            "nombre": nombre,
-            "fila": filas,
-            "columna": columnas,
-        })
-        if ok:
+        datos = {"nombre": nombre, "fila": filas, "columna": columnas}
+        if self._a_editando:
+            self._resultado_edicion(*self.app.svc.auditorium_update(self._a_editando, datos),
+                                    self._reiniciar_auditorio)
+            return
+        if self.app.svc.auditorium_creation(datos):
+            self._reiniciar_auditorio()
             messagebox.showinfo("Éxito", f"Auditorio '{nombre}' ({filas * columnas} asientos) creado.")
-            self.a_nombre.delete(0, "end")
         else:
             messagebox.showerror("Error", "No se pudo crear el auditorio (puede que ya exista ese nombre).")
 
@@ -576,10 +722,60 @@ class AdminFrame(ttk.Frame):
         self.f_precio = ttk.Entry(parent, width=18)
         self.f_precio.grid(row=4, column=1, sticky="w", pady=6)
 
-        ttk.Button(parent, text="Programar Función",
-                   command=self._guardar_funcion).grid(row=5, column=1, sticky="w", pady=12)
+        self.f_guardar, self.f_cancelar = self._crear_botones_form(
+            parent, 5, "Programar Función", self._guardar_funcion, self._reiniciar_funcion)
+        self.f_tabla = self._crear_tabla(
+            parent, 6, [("pelicula", "Película", 220), ("sala", "Sala", 140), ("horario", "Horario", 150),
+                        ("precio", "Precio", 90), ("vendidos", "Vendidos", 90)],
+            self._editar_funcion, self._eliminar_funcion)
+        self._reiniciar_funcion()
 
+    def _reiniciar_funcion(self):
+        self._f_editando = None
+        self.f_pelicula.config(state="readonly")
+        self.f_auditorio.config(state="readonly")
+        self._poner_horario(datetime.now().strftime("%d/%m/%Y"), "19:30")
+        self.f_precio.delete(0, "end")
+        self.f_guardar.config(text="Programar Función")
+        self.f_cancelar.config(state="disabled")
         self._cargar_combos_funcion()
+        self._funciones = {f["_id"]: f for f in self.app.svc.listar_funciones()}
+        self.f_tabla.delete(*self.f_tabla.get_children())
+        for id_, f in self._funciones.items():
+            self.f_tabla.insert("", "end", iid=id_, values=(
+                f["pelicula"], f["sala"], fmt_fecha(f["horario"]), f"${f['precio']:,}",
+                f"{len(f['asientos_ocupados'])} / {f['capacidad']}"))
+
+    def _poner_horario(self, fecha, hora):
+        for entrada, valor in ((self.f_fecha, fecha), (self.f_hora, hora)):
+            entrada.delete(0, "end")
+            entrada.insert(0, valor)
+
+    def _editar_funcion(self):
+        id_ = self._seleccionado(self.f_tabla)
+        if id_ is None:
+            return
+        self._reiniciar_funcion()
+        f = self._funciones.get(id_)
+        if f is None:
+            messagebox.showerror("Error", "La función ya no existe.")
+            return
+        self._f_editando = id_
+        # La película y la sala no se editan: los asientos dependen de la sala
+        self.f_pelicula.set(f["pelicula"])
+        self.f_auditorio.set(f["sala"])
+        self.f_pelicula.config(state="disabled")
+        self.f_auditorio.config(state="disabled")
+        self._poner_horario(f["horario"].strftime("%d/%m/%Y"), f["horario"].strftime("%H:%M"))
+        self.f_precio.insert(0, f["precio"])
+        self.f_guardar.config(text="Guardar cambios")
+        self.f_cancelar.config(state="normal")
+
+    def _eliminar_funcion(self):
+        self._eliminar(self.f_tabla,
+                       lambda i: f"la función de '{self._funciones[i]['pelicula']}' "
+                                 f"del {fmt_fecha(self._funciones[i]['horario'])}",
+                       self.app.svc.function_delete, self._reiniciar_funcion)
 
     def _cargar_combos_funcion(self):
         peliculas = self.app.svc.listar_todas_peliculas()
@@ -622,6 +818,11 @@ class AdminFrame(ttk.Frame):
             messagebox.showwarning("Precio inválido", "El precio debe ser un número entero mayor a 0.")
             return
 
+        if self._f_editando:
+            self._resultado_edicion(*self.app.svc.function_update(self._f_editando, horario, precio),
+                                    self._reiniciar_funcion)
+            return
+
         ok = self.app.svc.function_creation({
             "pelicula_id": self._map_peliculas[p_key],
             "auditorium_id": self._map_auditorios[a_key],
@@ -629,7 +830,7 @@ class AdminFrame(ttk.Frame):
             "precio": precio,
         })
         if ok:
+            self._reiniciar_funcion()
             messagebox.showinfo("Éxito", "Función programada y asientos generados correctamente.")
-            self.f_precio.delete(0, "end")
         else:
             messagebox.showerror("Error", "No se pudo crear la función (verifica que el auditorio no esté ocupado en ese horario).")
