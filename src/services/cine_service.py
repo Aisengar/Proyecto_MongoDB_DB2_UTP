@@ -27,7 +27,7 @@ class CineService:
 
     #CREACIÓN
     def user_creation(self, user_data: dict) -> bool:
-        correo = user_data.get("correo_electronico")
+        correo = user_data.get("correo_electronico","").strip().lower()
         if self.user.findOne({"correo_electronico": correo}) is not None:
             print("Error: el Correo electronico ya existe")
             return False
