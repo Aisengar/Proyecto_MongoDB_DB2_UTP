@@ -1,4 +1,7 @@
 # Cine: gestión de inventario y venta de entradas
+## Desarollado por
+Camilo Delgado y Sandra Patricia Montoya Martínez
+
 
 Aplicación de escritorio para una sala de cine. Los usuarios se registran, consultan la cartelera, eligen asientos y compran entradas. Los administradores crean películas, salas y funciones.
 
@@ -140,9 +143,11 @@ src/
 
 ## Modelo de datos
 
+Los modelos conceptual, lógico y físico, con sus diagramas y el diccionario de datos, están en [docs/modelo-de-datos.md](docs/modelo-de-datos.md). Este es el resumen de las colecciones:
+
 | Colección | Campos | Índice único |
 |---|---|---|
-| `users` | `documento`, `rol`, `nombre`, `correo_electronico`, `preferencias_peliculas`, `fecha_registro`, `historial_compras` | `documento` |
+| `users` | `documento`, `rol`, `nombre`, `correo_electronico`, `preferencias_peliculas`, `fecha_registro`, `historial_compras` | `documento`; `correo_electronico` |
 | `movies` | `nombre`, `genero`, `duracion`, `descripcion`, `activa` | `nombre` |
 | `auditorium` | `nombre`, `fila`, `columna` | `nombre` |
 | `functions` | `pelicula_id`, `auditorium_id`, `horario`, `precio`, `capacidad`, `asientos_ocupados`, `asientos_disponibles` | `auditorium_id` + `horario` |
@@ -188,4 +193,4 @@ Los detalles de los errores se muestran en la consola.
 
 ## Autoría
 
-Camilo Delgado, Universidad Tecnológica de Pereira.
+Sandra y Camilo Delgado, Universidad Tecnológica de Pereira.
